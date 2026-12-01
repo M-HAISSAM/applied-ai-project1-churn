@@ -303,4 +303,17 @@ This notebook covers TF-IDF, SMS spam classification, named entity recognition, 
 - All eight regex validation cases passed.
 - The synthetic invoice OCR test had a character error rate of 0.000 before and after correction.
 - The multimodal case-record example combined a chest X-ray model score with masked fictional note text and flagged the case for human review. This is an educational demonstration, not a medical diagnosis.
+## Week 6: Pneumonia detection on paediatric chest X-rays with ResNet-18
+**Who benefits:** doctors and radiographers in under-staffed clinics who must triage children's chest X-rays quickly. **Why it matters:** a missed pneumonia in a child can become life-threatening; a false alarm only costs a second look.
+**Dataset:** Chest X-Ray Images (Pneumonia), Paul Mooney, Kaggle (CC BY 4.0; from Kermany et al., Guangzhou Women and Children's Medical Center); 5,856 images, 2 classes; labels by expert physicians.
+**Data audit:** imbalance ratio 2.9 (3,875 vs 1,341); exact duplicates 62 files (same-patient pairs within a split); test images with a near-duplicate in train 0; split by patient ID, 0 shared groups.
+**Imbalance handling:** weighted cross-entropy, weights NORMAL 1.935, PNEUMONIA 0.674.
+**Results (test, used once):** macro-F1 0.919; NORMAL recall 0.829, PNEUMONIA recall 0.985; sensitivity 0.992 and specificity 0.808 at threshold 0.374 (set on val); AUC 0.979.
+**Grad-CAM:** correct predictions focus on the lung fields; errors focus on image borders and objects outside the chest. Shortcut risk: framing and positioning; test by cropping to the lungs.
+**Limitations:** one hospital in China, children aged 1–5 only, one type of X-ray machine; no adult, Pakistani or portable X-rays tested; PPV falls to about 21% at 5% prevalence. **Not for** diagnosis without a doctor, adults, or other diseases.
 
+### Responsibility
+1. **Who could be harmed, and how?** Healthy children flagged as positive (unnecessary antibiotics, parental stress); the few sick children the model misses (delayed treatment); and patients from hospitals unlike the training one, where accuracy is unknown.
+2. **Where was the model not validated?** Adults, other hospitals and countries, portable or bedside X-rays, other lung diseases (TB, COVID), and the real 5% prevalence of a screening clinic.
+3. **What is the human role?** The model only prioritises the worklist. A qualified doctor reads every image and makes the diagnosis; a negative result does not replace clinical judgement.
+4. **What evidence would change my conclusions?** Testing on X-rays from a different hospital (ideally in Pakistan), the cropped-lung experiment showing whether the shortcut is real, and a prospective trial comparing doctors with and without the tool.
