@@ -317,3 +317,89 @@ This notebook covers TF-IDF, SMS spam classification, named entity recognition, 
 2. **Where was the model not validated?** Adults, other hospitals and countries, portable or bedside X-rays, other lung diseases (TB, COVID), and the real 5% prevalence of a screening clinic.
 3. **What is the human role?** The model only prioritises the worklist. A qualified doctor reads every image and makes the diagnosis; a negative result does not replace clinical judgement.
 4. **What evidence would change my conclusions?** Testing on X-rays from a different hospital (ideally in Pakistan), the cropped-lung experiment showing whether the shortcut is real, and a prospective trial comparing doctors with and without the tool.
+
+## Week 8: Ship It, Show It (Pneumonia Triage API)
+
+### Overview
+
+I turned my Week 6 chest X-ray model into a tested web service with **FastAPI**. The API serves the ResNet-18 checkpoint (`week6_model.pt`) and adds text evidence from a short clinical note, in the style of Week 7. Everything is in the [`week8-api/`](week8-api/) folder.
+
+| Endpoint | Input | Output |
+|---|---|---|
+| `GET /health` | none | status, model loaded, classes |
+| `POST /predict` | JPEG/PNG chest X-ray | label, class probabilities, latency |
+| `POST /analyze` | X-ray + clinical note (max 2,000 characters) | prediction, note with phone/CNIC masked, extracted fields, urgent words, **REFER** or **ROUTINE** with reasons |
+
+### Design choices
+
+- The model is loaded **once** at startup (`lifespan`), not on every request.
+- Inference runs in `run_in_threadpool`, so a slow prediction does not block other requests.
+- `THRESHOLD = 0.374`, the value chosen on validation in Week 6 for pneumonia recall ≥ 0.95. `POSITIVE = PNEUMONIA`.
+- Urgent words for a sick child: fever, breath, cough, chest pain, wheeze, grunting, oxygen, blue lips, not feeding, drowsy.
+- Phone numbers and CNICs are masked **before** anything else reads the note, so they never appear in the response.
+- Bad input returns a clear 4xx error, never a crash or a stack trace.
+
+### Example
+
+```
+POST /analyze   file = sample.jpeg   note = "Cough and fever since Monday, fast breath at night. Call 0300-1234567"
+
+{"prediction": {"label": "PNEUMONIA", "probabilities": {"NORMAL": 0.0067, "PNEUMONIA": 0.9933}},
+ "note_masked": "Cough and fever since Monday, fast breath at night. Call [PHONE]",
+ "urgent_terms": ["fever", "breath", "cough"],
+ "decision": "REFER",
+ "reasons": ["image: P(PNEUMONIA) = 0.99", "note mentions: fever, breath, cough"],
+ "disclaimer": "Decision support only; a qualified human decides."}
+```
+
+| Bad input | Status |
+|---|---|
+| Text file, or an X-ray declared as PDF | 415 Upload a JPEG or PNG image |
+| Corrupt JPEG | 400 File is not a readable image |
+| File larger than 5 MB | 413 Image larger than 5 MB |
+| No file, or a note over 2,000 characters | 422 |
+
+### Tests
+
+`test_api.py` has 8 automated tests: health, response schema, **parity with the model called directly**, wrong type (415), too large (413), corrupt image (400), missing file (422), and **no phone or CNIC digits anywhere in the response**.
+
+```
+pytest -q test_api.py
+........                                                                 [100%]
+8 passed in 4.78s
+```
+
+### Latency and capacity
+
+50 requests to `/predict` against a running uvicorn server, 1 worker, CPU only:
+
+| Hardware | p50 | p95 | max | Throughput |
+|---|---:|---:|---:|---:|
+| Kaggle: Intel Xeon @ 2.00 GHz, 4 logical cores, 33.7 GB RAM | 46 ms | 59 ms | 82 ms | ~21 req/s |
+| My laptop: Intel i7-6600U, 2 cores, 7.7 GB RAM | 133 ms | 152 ms | 333 ms | ~7 req/s |
+
+By Little's law, one worker at p50 = 46 ms handles about 1 / 0.046 ≈ 21.8 requests per second, or about **1.9 million requests per day** in theory. Real traffic comes in peaks, so I would plan for a fraction of that per worker. The small gap between p50 and p95 shows latency is stable; the maximum is the first (cold) request.
+
+### How to run
+
+```
+cd week8-api
+python -m venv .venv
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+.venv\Scripts\python.exe -m uvicorn app:app
+```
+
+Open http://127.0.0.1:8000/docs and use "Try it out". Run the tests with `.venv\Scripts\python.exe -m pytest -q test_api.py` and the benchmark with `.venv\Scripts\python.exe bench.py` while the server is running.
+
+### Reflection
+
+Serving the model showed problems a notebook never does: wrong file types, huge uploads, private data in free text, and a slow model call blocking every other request. The parity test was the most useful one, because it proves the API gives exactly the same probabilities as the notebook. This is a learning project and decision support only; a qualified doctor must make every diagnosis.
+
+### Files
+
+- `week8-api/app.py`: the FastAPI service.
+- `week8-api/test_api.py`: the 8 tests.
+- `week8-api/bench.py`: the latency benchmark.
+- `week8-api/week8-api.ipynb`: the Kaggle notebook that runs the API, tests and benchmark.
+- `week8-api/week8-model-export.ipynb`: re-trains and exports `week6_model.pt` and `sample.jpeg`.
+- `week8-api/week6_model.pt`, `sample.jpeg`, `gradcam.png`: model checkpoint, test image, Grad-CAM figure.
